@@ -1,0 +1,22 @@
+{
+  "id": "invoice-doc-parser",
+  "pluginKey": "@official-plugins/ai-doc-parser",
+  "pluginVersion": "1.0.16",
+  "name": "发票 PDF 文档解析",
+  "description": "解析 PDF 电子发票文件，提取全文文本，供后续结构化识别使用",
+  "paramsSchema": {
+    "fileUrl": {
+      "type": "array",
+      "format": "plugin-file-url",
+      "description": "待解析的发票 PDF 文件，仅支持1个",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "formValue": {
+    "fileUrl": "{{input.fileUrl}}"
+  },
+  "createdAt": 1786702000000,
+  "updatedAt": 1786702000000
+}

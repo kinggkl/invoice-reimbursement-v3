@@ -1,0 +1,7 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { CanRole, NeedLogin } from '@lark-apaas/fullstack-nestjs-core';
+import { APP_ROLES, type ComplianceRule, type ComplianceRuleListResponse } from '@shared/api.interface';
+import { ComplianceRulesService } from './compliance-rules.service';
+import { CreateComplianceRuleInput, ReorderComplianceRulesInput, UpdateComplianceRuleInput } from './dto/compliance-rule.dto';
+@Controller('api/admin/compliance-rules')
+export class ComplianceRulesController { constructor(private readonly service: ComplianceRulesService) {} @CanRole([APP_ROLES.admin]) @Get() list(): Promise<ComplianceRuleListResponse> { return this.service.list(); } @NeedLogin() @CanRole([APP_ROLES.admin]) @Post() create(@Body() dto: CreateComplianceRuleInput): Promise<ComplianceRule> { return this.service.create(dto); } @NeedLogin() @CanRole([APP_ROLES.admin]) @Patch(':id') update(@Param('id') id: string, @Body() dto: UpdateComplianceRuleInput): Promise<ComplianceRule> { return this.service.update(id, dto); } @NeedLogin() @CanRole([APP_ROLES.admin]) @Delete(':id') remove(@Param('id') id: string): Promise<void> { return this.service.remove(id); } @NeedLogin() @CanRole([APP_ROLES.admin]) @Post('reorder') reorder(@Body() dto: ReorderComplianceRulesInput): Promise<ComplianceRuleListResponse> { return this.service.reorder(dto.orderedIds); } }

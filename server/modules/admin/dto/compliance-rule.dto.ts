@@ -1,0 +1,4 @@
+import type { CreateComplianceRuleDto, UpdateComplianceRuleDto, ReorderComplianceRulesDto } from '@shared/api.interface';
+export class CreateComplianceRuleInput implements CreateComplianceRuleDto { name!: string; ruleText!: string; severity?: CreateComplianceRuleDto['severity']; strictness?: CreateComplianceRuleDto['strictness']; isEnabled?: boolean; categories?: CreateComplianceRuleDto['categories']; departmentIds?: string[]; minAmount?: number; maxAmount?: number; }
+export class UpdateComplianceRuleInput implements UpdateComplianceRuleDto { name?: string; ruleText?: string; severity?: UpdateComplianceRuleDto['severity']; strictness?: UpdateComplianceRuleDto['strictness']; isEnabled?: boolean; categories?: UpdateComplianceRuleDto['categories']; departmentIds?: string[] | null; minAmount?: number | null; maxAmount?: number | null; sortOrder?: number; }
+export class ReorderComplianceRulesInput implements ReorderComplianceRulesDto { orderedIds!: string[]; }

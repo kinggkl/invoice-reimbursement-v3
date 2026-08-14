@@ -1,0 +1,70 @@
+{
+  "id": "invoice-ocr",
+  "pluginKey": "@official-plugins/ai-image-to-json",
+  "pluginVersion": "1.0.16",
+  "name": "发票图片信息提取",
+  "description": "从发票图片中识别发票号码、代码、日期、金额、税额、销售方、购买方及消费类别",
+  "paramsSchema": {
+    "images": {
+      "type": "array",
+      "format": "plugin-image-url",
+      "description": "待识别的发票图片，仅支持1张",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "formValue": {
+    "images": "{{input.images}}",
+    "modelID": "2015",
+    "modelParams": {
+      "temperature": 0.5,
+      "maxTokens": 8192
+    },
+    "jsonStructure": [
+      {
+        "name": "invoiceNumber",
+        "paramType": "String",
+        "paramDescription": "发票号码"
+      },
+      {
+        "name": "invoiceCode",
+        "paramType": "String",
+        "paramDescription": "发票代码，可能为空"
+      },
+      {
+        "name": "invoiceDate",
+        "paramType": "String",
+        "paramDescription": "开票日期，格式 YYYY-MM-DD"
+      },
+      {
+        "name": "amount",
+        "paramType": "Number",
+        "paramDescription": "价税合计金额（发票总金额），仅输出数字"
+      },
+      {
+        "name": "taxAmount",
+        "paramType": "Number",
+        "paramDescription": "税额，仅输出数字，无法识别则为0"
+      },
+      {
+        "name": "sellerName",
+        "paramType": "String",
+        "paramDescription": "销售方名称"
+      },
+      {
+        "name": "buyerName",
+        "paramType": "String",
+        "paramDescription": "购买方名称"
+      },
+      {
+        "name": "category",
+        "paramType": "String",
+        "paramDescription": "根据发票内容推测消费类别，取值仅限：transport(交通)/meal(餐饮)/accommodation(住宿)/office(办公用品)/other(其他)"
+      }
+    ],
+    "prompt": "你是一位专业的财务发票识别助手。请仔细识别图片中的发票内容，准确提取各字段信息。金额类字段只输出数字，不要包含货币符号或逗号。日期统一转换为 YYYY-MM-DD 格式。如果某字段无法从图片中识别，输出空字符串或0，不要编造数据。"
+  },
+  "createdAt": 1786702000000,
+  "updatedAt": 1786702000000
+}
