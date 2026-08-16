@@ -12,7 +12,7 @@ INV_NO = f"TEST-{int(time.time())}-001"
 
 
 def load_webuser() -> dict:
-    with open("/home/debian/invoice-reimbursement-v3-app/.env.local") as f:
+    with open("/home/debian/invoice-reimbursement/source/.env.local") as f:
         for line in f:
             if line.startswith("SUDA_WEBUSER="):
                 wu = json.loads(json.loads(line.split("=", 1)[1].strip()))
@@ -166,7 +166,7 @@ def call_as(method: str, path: str, wu: dict, body: dict | None = None):
 
 
 user_b = load_webuser()
-user_b["user_id"] = "<另一部门负责人-妙搭用户ID>"  # 张景
+user_b["user_id"] = "1871847235677299"  # 张景
 user_b["roles"] = ["submitter"]
 s, r = call_as("GET", "/api/invoices", user_b)
 show("12a.IDOR-他人列表(期望0条或403)", s, (r.get("items") or [])[:1] if isinstance(r, dict) else r)

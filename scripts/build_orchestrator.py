@@ -11,10 +11,10 @@ import sys
 import time
 from datetime import datetime
 
-PROJECT = "/home/debian/invoice-reimbursement-v3-app"
+PROJECT = "/home/debian/invoice-reimbursement/source"
 LOG_FILE = os.path.join(PROJECT, "logs", f"build-orchestrator-{datetime.now():%Y%m%d-%H%M%S}.log")
 
-COMMON = """你是妙搭（Miaoda）full_stack 应用开发工程师。项目根：/home/debian/invoice-reimbursement-v3-app（发票报销系统 v3 Demo，app_id=app_17c3k815n9w，NestJS10 + React19 + Drizzle/Postgres + shadcn/ui + Tailwind + @lark-apaas 全家桶）。
+COMMON = """你是妙搭（Miaoda）full_stack 应用开发工程师。项目根：/home/debian/invoice-reimbursement/source（发票报销系统 v3 Demo，app_id=app_17c3k815n9w，NestJS10 + React19 + Drizzle/Postgres + shadcn/ui + Tailwind + @lark-apaas 全家桶）。
 
 【开工前必须按顺序读取】
 1. .agents/skills/coding-guide/SKILL.md（项目编码规范，强制）

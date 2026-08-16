@@ -5,6 +5,7 @@ import {
   type PostgresJsDatabase,
 } from '@lark-apaas/fullstack-nestjs-core';
 import { and, desc, eq, ilike, or } from 'drizzle-orm';
+import type { SQL } from 'drizzle-orm';
 
 import { policyDoc } from '@server/database/schema';
 import {
@@ -12,10 +13,18 @@ import {
   type PolicyDocListResponse,
 } from '@shared/api.interface';
 import { mapPolicyDoc } from '../admin/admin.mapper';
+import { AiProviderService } from '@server/modules/ai-provider/ai-provider.service';
+
+type AiProviderErrorCategory = 'retryable' | 'non_retryable';
 
 type PolicyDocRow = typeof policyDoc.$inferSelect;
 
 const MAX_POLICY_QUESTION_LENGTH: number = 500;
+
+const getAiProviderErrorCategory = (error: unknown): AiProviderErrorCategory =>
+  error instanceof Error && error.message.startsWith('[retryable]')
+    ? 'retryable'
+    : 'non_retryable';
 
 @Injectable()
 export class PolicyService {
@@ -26,6 +35,8 @@ export class PolicyService {
     private readonly db: PostgresJsDatabase,
     @Inject()
     private readonly capabilityService: CapabilityService,
+    @Inject()
+    private readonly aiProvider: AiProviderService,
   ) {}
 
   async list(page: number, pageSize: number): Promise<PolicyDocListResponse> {
@@ -64,11 +75,12 @@ export class PolicyService {
     const words: string[] = normalizedQuestion
       .split(/\s+/u)
       .filter((word: string): boolean => word.length > 0);
-    const conditions = words.map((word: string) =>
-      or(
-        ilike(policyDoc.title, `%${word}%`),
-        ilike(policyDoc.content, `%${word}%`),
-      ),
+    const conditions: Array<SQL | undefined> = words.map(
+      (word: string): SQL | undefined =>
+        or(
+          ilike(policyDoc.title, `%${word}%`),
+          ilike(policyDoc.content, `%${word}%`),
+        ),
     );
     const matched: PolicyDocRow[] =
       conditions.length > 0
@@ -88,10 +100,12 @@ export class PolicyService {
             .where(eq(policyDoc.isActive, true))
             .orderBy(desc(policyDoc.createdAt))
             .limit(3);
-    const sources = rows.map((row: PolicyDocRow) => ({
-      id: row.id,
-      title: row.title,
-    }));
+    const sources: Array<{ id: string; title: string }> = rows.map(
+      (row: PolicyDocRow): { id: string; title: string } => ({
+        id: row.id,
+        title: row.title,
+      }),
+    );
     const context: string = rows
       .map(
         (row: PolicyDocRow): string =>
@@ -100,6 +114,37 @@ export class PolicyService {
       .join('\n\n')
       .slice(0, 4000);
     let answer: string = 'AI 服务暂不可用，请稍后重试或咨询财务部';
+    if (
+      process.env.AI_ROUTING_POLICY === 'third_party' &&
+      this.hasConfiguredProviders()
+    ) {
+      const modelRef: string =
+        process.env.AI_PROVIDER_MODEL_POLICY ?? 'deepseek/deepseek-chat';
+      try {
+        const thirdPartyAnswer: string = await this.aiProvider.completeText(
+          modelRef,
+          [
+            {
+              role: 'system',
+              content:
+                '你是企业费用报销政策问答助手，仅依据提供的政策内容回答，政策中未涉及的请说明不确定',
+            },
+            {
+              role: 'user',
+              content: `问题：${normalizedQuestion}\n参考政策：${context}`,
+            },
+          ],
+        );
+        return { answer: thirdPartyAnswer, sources };
+      } catch (error: unknown) {
+        this.logger.warn(
+          JSON.stringify({
+            modelRef,
+            errorCategory: getAiProviderErrorCategory(error),
+          }),
+        );
+      }
+    }
     try {
       const streamResult: unknown = this.capabilityService
         .load('policy-qa')
@@ -110,7 +155,7 @@ export class PolicyService {
       const stream: AsyncIterable<Record<string, unknown>> =
         this.normalizeStream(await streamResult);
       const chunks: string[] = [];
-      for await (const chunk of stream) {
+      for await (const chunk of stream as AsyncIterable<Record<string, unknown>>) {
         if (typeof chunk.content === 'string') {
           chunks.push(chunk.content);
         }
@@ -124,6 +169,10 @@ export class PolicyService {
       );
     }
     return { answer, sources };
+  }
+
+  private hasConfiguredProviders(): boolean {
+    return this.aiProvider.getProviderCount() > 0;
   }
 
   private normalizeStream(

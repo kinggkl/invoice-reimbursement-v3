@@ -38,6 +38,17 @@ import {
 import type { SQL } from 'drizzle-orm';
 
 import { invoice } from '@server/database/schema';
+import { AiProviderService } from '@server/modules/ai-provider/ai-provider.service';
+import type { JsonField } from '@server/modules/ai-provider/ai-provider.service';
+import { toMarkdownBytes } from '@firecrawl/anydoc';
+import { HttpService } from '@nestjs/axios';
+import type { AxiosResponse } from 'axios';
+import {
+  classifyCategoryByKeywords,
+  extractInvoiceFields,
+  missingFieldNames,
+} from './invoice-field-extractor';
+import type { ExtractedInvoiceFields } from './invoice-field-extractor';
 import { mapInvoiceRow, type InvoiceRow } from './invoices.mapper';
 
 type PluginInput = Record<string, unknown>;
@@ -56,6 +67,85 @@ interface ErrorDetails {
   cause?: unknown;
   message?: unknown;
 }
+
+type AiProviderErrorCategory = 'retryable' | 'non_retryable';
+
+const INVOICE_OCR_JSON_STRUCTURE: JsonField[] = [
+  {
+    name: 'invoiceNumber',
+    type: 'String',
+    description: '发票号码',
+  },
+  {
+    name: 'invoiceCode',
+    type: 'String',
+    description: '发票代码，可能为空',
+  },
+  {
+    name: 'invoiceDate',
+    type: 'String',
+    description: '开票日期，格式 YYYY-MM-DD',
+  },
+  {
+    name: 'amount',
+    type: 'Number',
+    description: '价税合计金额（发票总金额），仅输出数字',
+  },
+  {
+    name: 'taxAmount',
+    type: 'Number',
+    description: '税额，仅输出数字，无法识别则为0',
+  },
+  {
+    name: 'sellerName',
+    type: 'String',
+    description: '销售方名称',
+  },
+  {
+    name: 'buyerName',
+    type: 'String',
+    description: '购买方名称',
+  },
+  {
+    name: 'category',
+    type: 'String',
+    description:
+      '根据发票内容推测消费类别，取值仅限：transport(交通)/meal(餐饮)/accommodation(住宿)/office(办公用品)/other(其他)',
+  },
+];
+
+const INVOICE_OCR_PROMPT: string =
+  '你是一位专业的财务发票识别助手。请仔细识别图片中的发票内容，准确提取各字段信息。金额类字段只输出数字，不要包含货币符号或逗号。日期统一转换为 YYYY-MM-DD 格式。如果某字段无法从图片中识别，输出空字符串或0，不要编造数据。';
+
+const buildPdfReviewPrompt = (
+  markdown: string,
+  extracted: ExtractedInvoiceFields,
+): string => {
+  const knownFields: string[] = Object.entries(extracted)
+    .filter(
+      (entry: [string, unknown]): boolean => entry[1] !== null,
+    )
+    .map(
+      (entry: [string, unknown]): string =>
+        `${entry[0]}=${String(entry[1])}`,
+    );
+  return [
+    '你是专业的财务发票识别助手。以下是从发票 PDF 转换得到的 Markdown 内容。',
+    '部分字段已由程序预提取（可能不准确，请校验修正），缺失字段请从内容中提取。',
+    knownFields.length > 0
+      ? `已提取：${knownFields.join('，')}`
+      : '尚未提取任何字段。',
+    '金额类字段只输出数字，日期统一转换为 YYYY-MM-DD 格式。无法识别的字段输出空字符串或0，不要编造数据。',
+    '',
+    '发票内容：',
+    markdown.slice(0, 6000),
+  ].join('\n');
+};
+
+const getAiProviderErrorCategory = (error: unknown): AiProviderErrorCategory =>
+  error instanceof Error && error.message.startsWith('[retryable]')
+    ? 'retryable'
+    : 'non_retryable';
 
 const isPluginObject = (value: unknown): value is PluginObject =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -123,13 +213,16 @@ const readNumberField = (value: PluginObject, field: string): number => {
 
 @Injectable()
 export class InvoicesService {
-  private readonly logger = new Logger(InvoicesService.name);
+  private readonly logger: Logger = new Logger(InvoicesService.name);
 
   constructor(
     @Inject(DRIZZLE_DATABASE)
     private readonly db: PostgresJsDatabase,
     @Inject()
     private readonly capabilityService: CapabilityService,
+    @Inject()
+    private readonly aiProvider: AiProviderService,
+    private readonly http: HttpService,
   ) {}
 
   async list(
@@ -168,7 +261,7 @@ export class InvoicesService {
     }
     if (query.keyword) {
       const keywordPattern: string = `%${query.keyword}%`;
-      const keywordCondition = or(
+      const keywordCondition: SQL | undefined = or(
         ilike(invoice.invoiceNumber, keywordPattern),
         ilike(invoice.sellerName, keywordPattern),
       );
@@ -177,7 +270,8 @@ export class InvoicesService {
       }
     }
 
-    const where = conditions.length > 0 ? and(...conditions) : undefined;
+    const where: SQL | undefined =
+      conditions.length > 0 ? and(...conditions) : undefined;
     const rows: InvoiceRow[] = await this.db
       .select()
       .from(invoice)
@@ -370,12 +464,87 @@ export class InvoicesService {
 
   async recognize(dto: InvoiceOcrRequestDto): Promise<InvoiceOcrResult> {
     if (dto.fileType === 'image') {
+      if (
+        process.env.AI_ROUTING_OCR === 'third_party' &&
+        this.hasConfiguredProviders()
+      ) {
+        const modelRef: string =
+          process.env.AI_PROVIDER_MODEL_OCR ?? 'qwen/qwen-vl-plus';
+        try {
+          const result: Record<string, unknown> =
+            await this.aiProvider.extractImageJson(
+              modelRef,
+              dto.fileUrl,
+              INVOICE_OCR_PROMPT,
+              INVOICE_OCR_JSON_STRUCTURE,
+            );
+          return this.normalizeOcrResult(result);
+        } catch (error: unknown) {
+          this.logger.warn(
+            JSON.stringify({
+              modelRef,
+              errorCategory: getAiProviderErrorCategory(error),
+            }),
+          );
+        }
+      }
       const result: unknown = await this.callPlugin(
         'invoice-ocr',
         'imageToJson',
         { images: [dto.fileUrl] },
       );
       return this.normalizeOcrResult(result);
+    }
+
+    if (
+      process.env.AI_ROUTING_OCR === 'third_party' &&
+      this.hasConfiguredProviders()
+    ) {
+      const pdfModelRef: string =
+        process.env.AI_PROVIDER_MODEL_PDF ?? 'ark/deepseek-v4-flash';
+      try {
+        const pdfBytes: Buffer = await this.downloadFileBytes(dto.fileUrl);
+        const markdown: string = await toMarkdownBytes(pdfBytes);
+        if (!markdown.trim()) {
+          throw new Error('anydoc 转换结果为空');
+        }
+        const extracted: ExtractedInvoiceFields =
+          extractInvoiceFields(markdown);
+        const missing: string[] = missingFieldNames(extracted);
+        const keywordCategory: string | null =
+          classifyCategoryByKeywords(markdown);
+        if (missing.length === 0 && keywordCategory !== null) {
+          // 纯程序路径：字段完整且关键词归类命中，零 AI 消耗
+          const result: Record<string, unknown> = {
+            invoiceNumber: extracted.invoiceNumber,
+            invoiceCode: extracted.invoiceCode ?? '',
+            invoiceDate: extracted.invoiceDate,
+            amount: extracted.amount,
+            taxAmount: extracted.taxAmount,
+            sellerName: extracted.sellerName,
+            buyerName: extracted.buyerName,
+            category: keywordCategory,
+          };
+          return this.normalizeOcrResult(result);
+        }
+        // AI 复核：程序预提取结果作辅助，补全缺口字段并归类
+        const prompt: string = buildPdfReviewPrompt(markdown, extracted);
+        const result: Record<string, unknown> =
+          await this.aiProvider.extractJson(
+            pdfModelRef,
+            prompt,
+            INVOICE_OCR_JSON_STRUCTURE,
+          );
+        return this.normalizeOcrResult(result);
+      } catch (error: unknown) {
+        this.logger.warn(
+          JSON.stringify({
+            modelRef: pdfModelRef,
+            route: 'pdf-third-party',
+            errorCategory: getAiProviderErrorCategory(error),
+          }),
+        );
+      }
     }
 
     const parsedDocument: unknown = await this.callPlugin(
@@ -398,6 +567,19 @@ export class InvoicesService {
       { invoiceText },
     );
     return this.normalizeOcrResult(result);
+  }
+
+  private hasConfiguredProviders(): boolean {
+    return this.aiProvider.getProviderCount() > 0;
+  }
+
+  private async downloadFileBytes(fileUrl: string): Promise<Buffer> {
+    const response: AxiosResponse<ArrayBuffer> =
+      await this.http.axiosRef.get<ArrayBuffer>(fileUrl, {
+        responseType: 'arraybuffer',
+        timeout: 30000,
+      });
+    return Buffer.from(response.data);
   }
 
   private validateCategory(category: InvoiceCategory): void {

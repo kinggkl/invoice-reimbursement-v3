@@ -6,11 +6,11 @@ VALUES ('兜底审批规则', 100, true, true, '[{"type":"dept_leader"}]'::jsonb
 ON CONFLICT (priority) DO NOTHING;
 
 INSERT INTO department_config (department_id, department_name, leader, parent_department_id, is_active)
-VALUES ('dept-tech', '技术部', ROW('<部门负责人-妙搭用户ID>')::user_profile, NULL, true)
+VALUES ('dept-tech', '技术部', ROW('1871847800633368')::user_profile, NULL, true)
 ON CONFLICT (department_id) DO NOTHING;
 
 INSERT INTO department_config (department_id, department_name, leader, parent_department_id, is_active)
-VALUES ('dept-ops', '综合部', ROW('<另一部门负责人-妙搭用户ID>')::user_profile, NULL, true)
+VALUES ('dept-ops', '综合部', ROW('1871847235677299')::user_profile, NULL, true)
 ON CONFLICT (department_id) DO NOTHING;
 
 INSERT INTO compliance_rule (name, rule_text, severity, strictness, is_enabled, sort_order, categories, min_amount, max_amount)

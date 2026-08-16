@@ -13,6 +13,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { ComplianceModule } from './modules/compliance/compliance.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { AiProviderModule } from './modules/ai-provider/ai-provider.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
     AdminModule,
     ComplianceModule,
     NotificationsModule,
+    AiProviderModule,
     // ====== @route-section: business-modules END ======
 
     // ⚠️ @route-order: last
